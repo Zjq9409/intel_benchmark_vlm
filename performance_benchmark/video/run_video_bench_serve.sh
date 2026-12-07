@@ -16,9 +16,9 @@ docker info &>/dev/null || DOCKER="sudo docker"
 # 用法: bash run_video_bench_serve.sh [model] [port] [concurrency_list] [num_prompts]
 #       model 留空自动从 /v1/models 读取
 # 示例: bash run_video_bench_serve.sh
-#       bash run_video_bench_serve.sh "" 8012 "1 4 8" 16
+#       bash run_video_bench_serve.sh "" 8012 "32" 64
 # VIDEO_DIRS="/llm/performance_benchmark/video/videos_h264_30fps /llm/performance_benchmark/video/videos_h265_30fps" OUTPUT_LEN=32 \
-#  bash performance_benchmark/video/run_video_bench_serve.sh "" 8012 "1 4" 8
+#  bash performance_benchmark/video/run_video_bench_serve.sh "" 8012 "32" 64
 # ================================================================
 
 if [ ! -f "/.dockerenv" ] && ! grep -q 'docker\|containerd' /proc/1/cgroup 2>/dev/null; then
@@ -47,7 +47,7 @@ cd "$(dirname "$(realpath "$0")")"
 
 MODEL="${1:-}"
 PORT="${2:-8012}"
-CONCURRENCY_LIST="${3:-1 4 8}"
+CONCURRENCY_LIST="${3:-32}"
 NUM_PROMPTS="${4:-16}"
 
 HOST="${HOST:-localhost}"

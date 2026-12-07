@@ -15,4 +15,8 @@ models/
 **/*.log
 **/*.csv
 **/*.png
-# **/*.mp4
+videos_captioning/
+**/blog_repro
+**/*.tmp
+**/tmp
+# **/*.mp4performance_benchmark/vllm/
