@@ -37,60 +37,6 @@ bash performance_benchmark/video/setup_container.sh vllm-video-nv /DISK0
 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 ```
 
-### 一次性运行全部测试（OpenCV 和 PyNvVideoCodec）
-
-以下命令使用 Qwen3.6-27B、TP=2，在 2/4/8 张卡上依次运行全部编码、分辨率、时长和两种解码后端。8 张卡对应 4 个 TP=2 副本；默认不运行模拟 Gold 6530。
-
-```bash
-cd performance_benchmark/video
-
-MODEL_NAME=Qwen3.6-27B \
-MODEL_SRC=/DISK0/Qwen3.6-27B \
-MODEL_HOST_DIR=$HOME/weights/Qwen3.6-27B \
-TP_SIZE=2 \
-QUANT=fp8 \
-MAX_MODEL_LEN=8192 \
-MAX_NUM_SEQS=32 \
-GPU_MEM_UTIL=0.97 \
-API_SERVER_COUNT=2 \
-HW_DECODERS=2 \
-MM_IPC_GB=1 \
-CONCURRENCY=32 \
-NUM_PROMPTS=64,64,64 \
-FRAMES=16 \
-OUTPUT_LEN=100 \
-USE_MPS=0 \
-RUN_GOLD6530=0 \
-BACKEND=both \
-CODEC=both \
-RESOLUTION=all \
-bash run_blog_benchmark.sh --matrix
-```
-
-### RTX 5090（32 GB）参数
-
-| 参数 | 值 |
-|---|---|
-| `VLLM_CONTAINER` | `vllm-video-5090` |
-| `MODEL_SRC` / `MODEL_HOST_DIR` | `/home/sdf/weights/Qwen3.6-27B` |
-| `TP_SIZE` | `2` | 每副本占用 2 张 GPU |
-| `GPU_MEM_UTIL` | `0.92` | 24 GB 卡上实际可启动配置 |
-| `MM_IPC_GB` | `2` |
-| `HW_DECODERS` | `2` |
-| `MAX_NUM_SEQS` | `32` |
-| `MAX_MODEL_LEN` | `8192` |
-| `USE_MPS` | `0` |
-
-```bash
-VLLM_CONTAINER=vllm-video-5090 \
-MODEL_NAME=Qwen3.6-27B \
-MODEL_SRC=/home/sdf/weights/Qwen3.6-27B \
-MODEL_HOST_DIR=/home/sdf/weights/Qwen3.6-27B \
-TP_SIZE=2 HW_DECODERS=2 MM_IPC_GB=2 GPU_MEM_UTIL=0.92 \
-MAX_NUM_SEQS=32 MAX_MODEL_LEN=8192 USE_MPS=0 \
-bash run_blog_benchmark.sh --matrix
-```
-
 ### Qwen3.8-27B 参数（2×/4×/8×RTX 4090 D，TP=2）
 
 本配置是当前在 24 GB RTX 4090 D 上实际使用的 27B 参数。权重放在 `/DISK0/Qwen3.8-27B`，每个 TP=2 副本使用两张 GPU；矩阵运行 2、4、8 卡，分别对应 1、2、4 个副本。
@@ -186,7 +132,7 @@ bash run_blog_benchmark.sh 1 auto both h264 1080p
 
 对比 OpenCV 与 PyNv 时两边使用同一组启动参数。
 
-5090（32 GB）上运行 Qwen3.6-35B-A3B 的命令（未实测；权重需先放到 `/home/sdf/weights/Qwen3.6-35B-A3B`，参数沿用 5090 上 27B 的配置）：
+5090（32 GB）上运行 Qwen3.6-35B-A3B 的命令（未实测；权重需先放到 `/home/sdf/weights/Qwen3.6-35B-A3B`）：
 
 ```bash
 VLLM_CONTAINER=vllm-video-5090 \
@@ -202,7 +148,7 @@ bash run_blog_benchmark.sh --matrix
 
 ```bash
 cd performance_benchmark/video
-MODEL_NAME=Qwen3.6-27B TP_SIZE=2 DRY_RUN=1 bash run_blog_benchmark.sh --matrix
+MODEL_NAME=Qwen3.8-27B TP_SIZE=2 DRY_RUN=1 bash run_blog_benchmark.sh --matrix
 ```
 
 结束时脚本会输出 `End-to-end runtime`；结果在 `performance_benchmark/video/blog_repro/` 下。
@@ -266,7 +212,7 @@ performance_benchmark/video/blog_repro/<时间戳>_<模型>_tp<TP>_<GPU型号>/
     └── ...
 ```
 
-目录名格式为 `<时间戳>_<模型>_tp<TP>_<GPU型号>`，例如 `20261127_065324_Qwen3.6-27B_tp2_4090D`。根目录的 `summary.json` 是完整汇总，包含 CPU/GPU 配置、视频编码/分辨率/时长及后端性能指标。各测试子目录保留 `benchmark.log`、`startup.log`、`utilization.csv`，便于排障。
+目录名格式为 `<时间戳>_<模型>_tp<TP>_<GPU型号>`，例如 `20261127_065324_Qwen3.8-27B_tp2_4090D`。根目录的 `summary.json` 是完整汇总，包含 CPU/GPU 配置、视频编码/分辨率/时长及后端性能指标。各测试子目录保留 `benchmark.log`、`startup.log`、`utilization.csv`，便于排障。
 
 - OpenCV 主要查看 `host_cpu_util_pct`：测试期间的**整台主机** CPU 利用率。
 - PyNvVideoCodec 主要查看 `nvdec_mean_util_pct` / `nvdec_max_util_pct`：NVDEC 解码器利用率。
