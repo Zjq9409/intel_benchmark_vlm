@@ -100,7 +100,7 @@ CONCURRENCY=32 NUM_PROMPTS=100 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
 bash run_blog_benchmark.sh --matrix
 ```
 
-### Qwen3.6-35B-A3B 参数（2×RTX 4090 D，TP=2）
+### Qwen3.6-35B-A3B 参数（2×/4×/8×RTX 4090 D，TP=2）
 
 权重在 `/DISK0`，使用 `setup_container.sh vllm-video-disk0 /DISK0` 创建的容器（`/DISK0` 挂载为 `/llm/models`）。单卡权重约 16.9 GiB，24 GB 显存下 PyNvVideoCodec 的预留是主要限制：预留 = `API_SERVER_COUNT × (128 MiB × HW_DECODERS + CUDA context) + MM_IPC_GB`，必须小于 KV cache 可用显存。
 
@@ -117,6 +117,20 @@ bash run_blog_benchmark.sh --matrix
 | `MAX_NUM_SEQS` | `16` | 受 Mamba cache 块数限制，0.97 时上限为 24 |
 | `MAX_MODEL_LEN` | `8192` | |
 | `USE_MPS` | `0` | |
+
+```bash
+VLLM_CONTAINER=vllm-video-disk0 \
+MODEL_NAME=Qwen3.6-35B-A3B \
+MODEL_SRC=/DISK0/Qwen3.6-35B-A3B \
+MODEL_HOST_DIR=/DISK0/Qwen3.6-35B-A3B \
+TP_SIZE=2 \
+API_SERVER_COUNT=1 HW_DECODERS=1 MM_IPC_GB=0.25 \
+GPU_MEM_UTIL=0.94 MAX_NUM_SEQS=16 MAX_MODEL_LEN=8192 USE_MPS=0 \
+CONCURRENCY=16 NUM_PROMPTS=32 \
+bash run_blog_benchmark.sh --matrix
+```
+
+矩阵模式自动运行 2、4、8 卡（1/2/4 个副本）。以下为 2 卡单配置示例：
 
 ```bash
 VLLM_CONTAINER=vllm-video-disk0 \
@@ -153,24 +167,7 @@ MODEL_NAME=Qwen3.8-27B TP_SIZE=2 DRY_RUN=1 bash run_blog_benchmark.sh --matrix
 
 结束时脚本会输出 `End-to-end runtime`；结果在 `performance_benchmark/video/blog_repro/` 下。
 
-脚本自动检测 NVIDIA GPU 数量，并运行可用的 1、2、4、8 **总 GPU 数**档位，仅运行可被 `TP_SIZE` 整除的档位。例如 TP=2 时使用 2、4、8 张 GPU，分别运行 1、2、4 个副本。默认只使用 `host_all` CPU profile，以缩短矩阵耗时；设置 `RUN_GOLD6530=1` 后才额外运行模拟 Gold 6530 profile：
-
-| Profile | 含义 |
-|---|---|
-| `host_all` | 使用容器当前 CPU 集合；通常是主机的全部逻辑 CPU。 |
-| `gold6530` | 可选模拟双路 Gold 6530：每路选择 32 个物理核及 SMT 线程，共 64 核/128 逻辑 CPU。 |
-
-默认只跑 `host_all`。需要额外跑模拟双路 Gold 6530：
-
-```bash
-RUN_GOLD6530=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
-```
-
-模拟单路 Gold 6530（32 核/64 线程）：
-
-```bash
-RUN_GOLD6530=1 GOLD6530_SOCKETS=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
-```
+脚本自动检测 NVIDIA GPU 数量，并运行可用的 1、2、4、8 **总 GPU 数**档位，仅运行可被 `TP_SIZE` 整除的档位。例如 TP=2 时使用 2、4、8 张 GPU，分别运行 1、2、4 个副本。使用容器当前 CPU 集合（`host_all`，通常是主机的全部逻辑 CPU）。
 
 只预览 GPU/CPU 测试组合而不启动服务：
 
@@ -187,7 +184,7 @@ DRY_RUN=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 - 默认每副本并发 32（不测并发 1）、每副本 100 个请求、抽取 16 帧、输出 100 token
 - 默认 FP8、`Qwen3.5-9B`；每组视频单独运行，不把编码、分辨率或时长混在一起
 
-每个 GPU/CPU 配置共 6 种视频条件 × 2 个后端。默认只跑 `host_all`；TP=2 且主机有 8 张 GPU 时是 3 个 GPU 档位（2/4/8 卡，即 1/2/4 个副本），共 18 条视频配置结果。设置 `RUN_GOLD6530=1` 后会额外跑 Gold 6530 profile，配置数和耗时约翻倍。
+每个 GPU/CPU 配置共 6 种视频条件 × 2 个后端。TP=2 且主机有 8 张 GPU 时是 3 个 GPU 档位（2/4/8 卡，即 1/2/4 个副本），共 18 条视频配置结果。
 
 ### 视频矩阵说明
 
@@ -217,7 +214,7 @@ performance_benchmark/video/blog_repro/<时间戳>_<模型>_tp<TP>_<GPU型号>/
 - OpenCV 主要查看 `host_cpu_util_pct`：测试期间的**整台主机** CPU 利用率。
 - PyNvVideoCodec 主要查看 `nvdec_mean_util_pct` / `nvdec_max_util_pct`：NVDEC 解码器利用率。
 
-CPU 利用率通过主机 `/proc/stat` 采样，不是容器独占统计。CPU 利用率与 NVDEC 利用率属于不同硬件单元，不应直接比较数值大小。Gold 6530 profile 只设置当前主机的 CPU affinity，不会模拟目标 CPU 的微架构、频率或内存带宽。
+CPU 利用率通过主机 `/proc/stat` 采样，不是容器独占统计。CPU 利用率与 NVDEC 利用率属于不同硬件单元，不应直接比较数值大小。
 
 ## 单配置测试
 
@@ -271,3 +268,26 @@ VIDEO_DIRS=/llm/performance_benchmark/video/videos_captioning \
 - PyNvVideoCodec/NVDEC 需要 NVIDIA GPU 和匹配的 NVIDIA 容器；H.265 还需要容器支持 HEVC 解码。
 - 运行矩阵前确认权重路径、视频文件和 GPU 可用；矩阵入口会自动启动和停止每轮服务。
 - 需要单独对比编码或分辨率时，选择对应的 `codec`/`resolution` 参数，避免把多个条件混在一组结果里。
+
+## 可选：模拟 Gold 6530 CPU profile
+
+默认只运行 `host_all`。设置 `RUN_GOLD6530=1` 后，矩阵会额外运行 `gold6530` profile，配置数和耗时约翻倍。
+
+| Profile | 含义 |
+|---|---|
+| `host_all` | 使用容器当前 CPU 集合；通常是主机的全部逻辑 CPU。 |
+| `gold6530` | 可选模拟双路 Gold 6530：每路选择 32 个物理核及 SMT 线程，共 64 核/128 逻辑 CPU。 |
+
+模拟双路 Gold 6530：
+
+```bash
+RUN_GOLD6530=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+```
+
+模拟单路 Gold 6530（32 核/64 线程）：
+
+```bash
+RUN_GOLD6530=1 GOLD6530_SOCKETS=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+```
+
+Gold 6530 profile 只设置当前主机的 CPU affinity，不会模拟目标 CPU 的微架构、频率或内存带宽。
