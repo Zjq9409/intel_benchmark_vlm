@@ -242,7 +242,7 @@ esac
 case "$BACKEND" in
     opencv) BACKENDS="opencv" ;;
     pynv|pynvvideocodec) BACKENDS="pynvvideocodec" ;;
-    both) BACKENDS="opencv pynvvideocodec" ;;
+    both) BACKENDS="pynvvideocodec opencv" ;;
     *) echo "BACKEND must be opencv, pynvvideocodec, or both: $BACKEND" >&2; exit 1 ;;
 esac
 [[ "$REPLICAS" =~ ^[1-9][0-9]*$ ]] || { echo "REPLICAS must be positive" >&2; exit 1; }

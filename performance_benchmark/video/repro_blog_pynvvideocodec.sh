@@ -32,7 +32,7 @@ REPLICAS="${REPLICAS:-1}"
 [[ "$TP_SIZE" =~ ^[1-9][0-9]*$ ]] || { echo "TP_SIZE must be positive" >&2; exit 1; }
 GPU_COUNT=$((REPLICAS * TP_SIZE))
 GPU_LIST="${GPU_LIST:-$(seq -s, 0 $((GPU_COUNT - 1)))}"
-BACKENDS="${BACKENDS:-opencv pynvvideocodec}"
+BACKENDS="${BACKENDS:-pynvvideocodec opencv}"
 # 博客用 80GB H100 (bf16, 1024 seqs); 24GB 的 4090D 放不下, 默认 fp8 + 更小的批规模
 QUANT="${QUANT:-fp8}"                       # none 则为博客的 bf16
 MAX_NUM_SEQS="${MAX_NUM_SEQS:-120}"
