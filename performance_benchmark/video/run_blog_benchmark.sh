@@ -28,6 +28,7 @@ Configuration comes from benchmark_config.sh; environment variables override it:
   MODEL_NAME MODEL_SRC MODEL_HOST_DIR TP_SIZE QUANT MAX_MODEL_LEN MAX_NUM_SEQS
   GPU_MEM_UTIL API_SERVER_COUNT HW_DECODERS MM_IPC_GB CONCURRENCY NUM_PROMPTS
   FRAMES OUTPUT_LEN USE_MPS BASE_PORT VLLM_CONTAINER
+  DURATIONS  video lengths in seconds, any of 10 30 60 (default: 30), e.g. DURATIONS="10 30"
   GPU_LIST (single-config only), CPUSET, CPU_PROFILE, MATRIX_ROOT, RUN_GOLD6530
 
 Examples:
@@ -214,6 +215,7 @@ BACKEND="${3:-${BACKEND:-both}}"
 CODEC="${4:-${CODEC:-both}}"
 RESOLUTION="${5:-${RESOLUTION:-all}}"
 CPU_PROFILE="${CPU_PROFILE:-$CORES}"
+DURATIONS="${DURATIONS:-30}"
 CPUSET="${CPUSET:-auto}"
 GPU_LIST="${GPU_LIST:-}"
 MATRIX_ROOT="${MATRIX_ROOT:-}"
@@ -322,31 +324,16 @@ echo "GPU replicas=$REPLICAS ($GPU_LIST), CPU profile=$CPU_PROFILE, cpuset=${EFF
 echo "Backend(s)=$BACKENDS Codec(s)=${CODEC_LIST[*]} Resolution(s)=${RESOLUTION_LIST[*]}"
 echo "Aggregate JSON: $SUMMARY_JSON"
 
+read -r -a DURATION_LIST <<< "${DURATIONS//,/ }"
+for duration in "${DURATION_LIST[@]}"; do
+    [[ "$duration" =~ ^(10|30|60)$ ]] || { echo "DURATIONS must be a list of 10, 30, 60: $DURATIONS" >&2; exit 1; }
+done
 VIDEO_BATCH=()
 LABEL_BATCH=()
 for codec in "${CODEC_LIST[@]}"; do
     for resolution in "${RESOLUTION_LIST[@]}"; do
-        for duration in 30; do
-            case "$codec/$resolution/$duration" in
-                h264/720p/10) VIDEO_FILE="$VIDEO_DIR/bears_720p_h264_10s_4M.mp4" ;;
-                h264/720p/30) VIDEO_FILE="$VIDEO_DIR/bears_720p_h264_30s_4M.mp4" ;;
-                h264/720p/60) VIDEO_FILE="$VIDEO_DIR/bears_720p_h264_60s_4M.mp4" ;;
-                h264/1080p/10) VIDEO_FILE="$VIDEO_DIR/bears_1080p_h264_10s_4M.mp4" ;;
-                h264/1080p/30) VIDEO_FILE="$VIDEO_DIR/bears_1080p_h264_30s_4M.mp4" ;;
-                h264/1080p/60) VIDEO_FILE="$VIDEO_DIR/bears_1080p_h264_60s_4M.mp4" ;;
-                h264/1440p/10) VIDEO_FILE="$VIDEO_DIR/bears_1440p_h264_10s_4M.mp4" ;;
-                h264/1440p/30) VIDEO_FILE="$VIDEO_DIR/bears_1440p_h264_30s_4M.mp4" ;;
-                h264/1440p/60) VIDEO_FILE="$VIDEO_DIR/bears_1440p_h264_60s_4M.mp4" ;;
-                h265/720p/10) VIDEO_FILE="$VIDEO_DIR/bears_720p_h265_10s_4M.mp4" ;;
-                h265/720p/30) VIDEO_FILE="$VIDEO_DIR/bears_720p_h265_30s_4M.mp4" ;;
-                h265/720p/60) VIDEO_FILE="$VIDEO_DIR/bears_720p_h265_60s_4M.mp4" ;;
-                h265/1080p/10) VIDEO_FILE="$VIDEO_DIR/bears_1080p_h265_10s_4M.mp4" ;;
-                h265/1080p/30) VIDEO_FILE="$VIDEO_DIR/bears_1080p_h265_30s_4M.mp4" ;;
-                h265/1080p/60) VIDEO_FILE="$VIDEO_DIR/bears_1080p_h265_60s_4M.mp4" ;;
-                h265/1440p/10) VIDEO_FILE="$VIDEO_DIR/bears_1440p_h265_10s_4M.mp4" ;;
-                h265/1440p/30) VIDEO_FILE="$VIDEO_DIR/bears_1440p_h265_30s_4M.mp4" ;;
-                h265/1440p/60) VIDEO_FILE="$VIDEO_DIR/bears_1440p_h265_60s_4M.mp4" ;;
-            esac
+        for duration in "${DURATION_LIST[@]}"; do
+            VIDEO_FILE="$VIDEO_DIR/bears_${resolution}_${codec}_${duration}s_4M.mp4"
             VIDEO_BATCH+=("$VIDEO_FILE")
             LABEL_BATCH+=("${codec}_${resolution}_${duration}s")
         done
