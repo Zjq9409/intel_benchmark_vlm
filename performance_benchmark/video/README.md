@@ -179,19 +179,52 @@ DRY_RUN=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 
 - 编码：H.264、H.265
 - 分辨率：720p、1080p、1440p（2K）
-- 时长：30 秒
+- 时长：默认 30 秒；用 `DURATIONS` 可选 10 秒、60 秒（见下文）
 - 解码后端：OpenCV、PyNvVideoCodec
 - 默认每副本并发 32（不测并发 1）、每副本 100 个请求、抽取 16 帧、输出 100 token
 - 默认 FP8、`Qwen3.5-9B`；每组视频单独运行，不把编码、分辨率或时长混在一起
 
 每个 GPU/CPU 配置共 6 种视频条件 × 2 个后端。TP=2 且主机有 8 张 GPU 时是 3 个 GPU 档位（2/4/8 卡，即 1/2/4 个副本），共 18 条视频配置结果。
 
+### 选择视频时长
+
+`DURATIONS` 控制测试使用的视频时长，可选 `10`、`30`、`60`，默认只跑 `30`；多个值用空格或逗号分隔。视频文件为 `videos_captioning/bears_<分辨率>_<编码>_<时长>s_4M.mp4`，三种时长都已准备好。同时指定多个时长时，每个后端的 vLLM 只启动一次，比分开跑省时间。
+
+```bash
+# 仅 10 秒视频，完整矩阵
+DURATIONS=10 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+
+# 仅 60 秒视频，完整矩阵
+DURATIONS=60 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+
+# 10 / 30 / 60 秒一起跑
+DURATIONS="10 30 60" bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+
+# 单配置：1 GPU，两个后端，H.265，1080p，60 秒
+DURATIONS=60 bash performance_benchmark/video/run_blog_benchmark.sh 1 auto both h265 1080p
+```
+
+与 30 秒结果对比时，其他参数必须保持一致。例如单卡 Qwen3.5-9B（参数见上文）跑 10 秒矩阵：
+
+```bash
+DURATIONS=10 \
+MODEL_NAME=Qwen3.5-9B \
+MODEL_SRC=/DISK0/Qwen3.5-9B \
+TP_SIZE=1 QUANT=fp8 \
+GPU_MEM_UTIL=0.92 MAX_MODEL_LEN=16384 MAX_NUM_SEQS=120 \
+API_SERVER_COUNT=2 HW_DECODERS=2 MM_IPC_GB=2 \
+CONCURRENCY=32 NUM_PROMPTS=100 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
+bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+```
+
+每次运行会生成独立的结果目录，不会覆盖其他时长的结果；`summary.json` 中的 `duration_seconds` 标明时长，测试子目录名也带时长，例如 `h265_1080p_10s/`。对比不同时长时分别打开各自目录的 `summary.json`，不要把不同时长的结果合并平均。
+
 ### 视频矩阵说明
 
 | 编码 | 目标码率 | 文件覆盖 |
 |---|---:|---|
-| H.264 | 约 4 Mb/s | 720p、1080p、1440p；每种 30s |
-| H.265 | 约 4 Mb/s | 720p、1080p、1440p；每种 30s |
+| H.264 | 约 4 Mb/s | 720p、1080p、1440p；每种 10s / 30s / 60s |
+| H.265 | 约 4 Mb/s | 720p、1080p、1440p；每种 10s / 30s / 60s |
 
 H.264 和 H.265 现在都以约 4 Mb/s 为目标码率，实际码率会随内容和编码器略有偏差。1440p 视频由 1080p 源放大生成，只适合测处理负载，不代表原生 2K 画质。素材是性能测试视频，不用于评估驾驶标签准确率。
 
@@ -215,6 +248,50 @@ performance_benchmark/video/blog_repro/<时间戳>_<模型>_tp<TP>_<GPU型号>/
 - PyNvVideoCodec 主要查看 `nvdec_mean_util_pct` / `nvdec_max_util_pct`：NVDEC 解码器利用率。
 
 CPU 利用率通过主机 `/proc/stat` 采样，不是容器独占统计。CPU 利用率与 NVDEC 利用率属于不同硬件单元，不应直接比较数值大小。
+
+## PyNvVideoCodec 启动 OOM：参数与调节
+
+PyNvVideoCodec 在每个副本启动时会先从 GPU 显存中预留解码资源，剩余显存才用于 KV cache；OpenCV 不预留，所以同一组参数可能 OpenCV 能启动、PyNv 却失败。显存紧张（24 GB 卡、27B/35B 模型、TP=2）时必须调小下列参数，对比 OpenCV 与 PyNv 时两边使用同一组参数。
+
+### 会导致 PyNv 启动失败的参数
+
+| 参数 | 影响 | 调节方向 |
+|---|---|---|
+| `API_SERVER_COUNT` | 每个 API server 都有独立的 CUDA context 和解码器缓存，每多一个约多占 2 GiB（按已观测的 4.1 GiB 解码缓存、2 个 API server 推算） | **首选调小**，24 GB 卡上 27B/35B 用 `1` 或 `2` |
+| `MM_IPC_GB` | 原始帧缓冲预留，按 1:1 占用显存 | 调小，例如 `2` → `1` 或 `0.25`（35B 实测 `0.25` 可启动；过小可能限制并发，需自行验证） |
+| `HW_DECODERS` | 每个 API server 的解码器数，每个约 128 MiB | 调为 `1`；单项收益较小，但 27B TP=2 在 `2` 时会超限 |
+| `GPU_MEM_UTIL` | 总显存预算，KV cache 空间随之增减 | 适当调大（如 `0.92` → `0.94`）；过大（如 `0.97`）会在 CUDA graph 捕获阶段 OOM |
+| `MAX_MODEL_LEN` | 单请求所需的最小 KV cache | 调小（如 `16384` → `8192`） |
+| `MAX_NUM_SEQS` | 并发序列数；Mamba 等混合模型受 cache 块数限制 | 调小（35B 在 `0.97` 时上限为 24，`0.94` 时用 `16`） |
+
+预留总量约为 `API_SERVER_COUNT × (128 MiB × HW_DECODERS + CUDA context) + MM_IPC_GB`，必须小于 KV cache 可用显存；可用显存由 `GPU_MEM_UTIL`、模型权重、`TP_SIZE` 和 `QUANT` 决定。
+
+### 常见报错与处理
+
+报错在对应测试目录的 `startup.log` 中，可用 `grep -E "reserves|available KV cache|OutOfMemory" startup.log` 查找。
+
+| 报错 | 原因 | 处理 |
+|---|---|---|
+| `frontend multimodal GPU decoding reserves 6.1 GiB (2.0 GiB raw-frame budget, 4.1 GiB decoder cache budget), but only 5.86 GiB is available for the KV cache` | PyNv 预留超过 KV cache 可用显存。`raw-frame budget` 对应 `MM_IPC_GB`，`decoder cache budget` 对应 `API_SERVER_COUNT` 与 `HW_DECODERS`。该例为 Qwen3.6-27B、TP=2、`API_SERVER_COUNT=2 HW_DECODERS=2 MM_IPC_GB=2 GPU_MEM_UTIL=0.96` | 降低 `API_SERVER_COUNT`、`MM_IPC_GB`、`HW_DECODERS`，或提高 `GPU_MEM_UTIL`，或改用 OpenCV |
+| `... KV cache is needed, which is larger than the available KV cache memory (0.03 GiB)` | 扣除 PyNv 预留后几乎没有 KV cache，例如 Qwen3.8-27B、TP=2、`GPU_MEM_UTIL=0.92`、`HW_DECODERS=2` | 同上，并可降低 `MAX_MODEL_LEN` |
+| CUDA graph 捕获阶段 OOM | `GPU_MEM_UTIL` 过高（35B 在 `0.97` 出现） | 调低 `GPU_MEM_UTIL`（如 `0.94`） |
+| `Engine core initialization failed` | 通用启动失败，根因在其前面的日志 | 向上查看 `startup.log` 中第一个 `ERROR` |
+
+### 调节顺序建议
+
+1. 先把 `API_SERVER_COUNT` 降到 `1`（收益最大，但前端并发能力会下降）。
+2. 再把 `MM_IPC_GB` 降到 `1` 或 `0.25`。
+3. 再把 `HW_DECODERS` 降到 `1`。
+4. 仍不够时降低 `MAX_MODEL_LEN` / `MAX_NUM_SEQS`，或小幅提高 `GPU_MEM_UTIL`（不要超过 `0.96`，并留意 CUDA graph 捕获）。
+5. 仍不够就换显存更大的 GPU、增大 `TP_SIZE`，或使用 OpenCV。
+
+已验证可启动的组合（24 GB RTX 4090 D，PyNv 与 OpenCV 共用）：
+
+| 模型 | `TP_SIZE` | `API_SERVER_COUNT` | `HW_DECODERS` | `MM_IPC_GB` | `GPU_MEM_UTIL` |
+|---|---:|---:|---:|---:|---:|
+| Qwen3.5-9B | 1 | 2 | 2 | 2 | 0.92 |
+| Qwen3.8-27B | 2 | 2 | 1 | 1 | 0.92 |
+| Qwen3.6-35B-A3B | 2 | 1 | 1 | 0.25 | 0.94 |
 
 ## 单配置测试
 
@@ -246,7 +323,7 @@ CPUSET=0-15,26-41,104-119,130-145 CPU_PROFILE=custom \
 | `codec` | `both` | `h264`、`h265` 或 `both`。 |
 | `resolution` | `all` | `720p`、`1080p`、`2k`/`1440p` 或 `all`。 |
 
-常用环境变量：`GPU_LIST`、`CPUSET`、`CPU_PROFILE`、`MATRIX_ROOT`、`MODEL_NAME`、`MODEL_SRC`、`CONCURRENCY`、`NUM_PROMPTS`、`FRAMES`、`OUTPUT_LEN`、`QUANT`、`MAX_MODEL_LEN`、`MAX_NUM_SEQS`、`GPU_MEM_UTIL`、`API_SERVER_COUNT`、`HW_DECODERS`、`MM_IPC_GB`、`USE_MPS`。
+常用环境变量：`DURATIONS`、`GPU_LIST`、`CPUSET`、`CPU_PROFILE`、`MATRIX_ROOT`、`MODEL_NAME`、`MODEL_SRC`、`CONCURRENCY`、`NUM_PROMPTS`、`FRAMES`、`OUTPUT_LEN`、`QUANT`、`MAX_MODEL_LEN`、`MAX_NUM_SEQS`、`GPU_MEM_UTIL`、`API_SERVER_COUNT`、`HW_DECODERS`、`MM_IPC_GB`、`USE_MPS`。
 
 ## 对已运行服务执行一次压测
 
