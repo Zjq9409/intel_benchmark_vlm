@@ -344,8 +344,8 @@ s = {
     "mean_ttft_ms": sum(r["mean_ttft_ms"] for r in rows) / len(rows),
     "total_input_tokens": sum(r["total_input_tokens"] for r in rows),
     "total_output_tokens": sum(r["total_output_tokens"] for r in rows),
-    "input_tokens_per_request": round(sum(r["total_input_tokens"] for r in rows) / sum(r["completed"] for r in rows), 1),
-    "output_tokens_per_request": round(sum(r["total_output_tokens"] for r in rows) / sum(r["completed"] for r in rows), 1),
+    "input_tokens_per_request": round(sum(r["total_input_tokens"] for r in rows) / max(sum(r["completed"] for r in rows), 1), 1),
+    "output_tokens_per_request": round(sum(r["total_output_tokens"] for r in rows) / max(sum(r["completed"] for r in rows), 1), 1),
     "host_cpu_util_pct": round(cpu, 1), "host_cpu_busy_cores": round(cpu / 100 * int(cores), 1),
 }
 nvdec_path = f"{out}/{tag}_nvdec_summary.txt"
