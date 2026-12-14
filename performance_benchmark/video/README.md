@@ -29,8 +29,6 @@ bash performance_benchmark/video/setup_container.sh vllm-video-nv /DISK0
 
 `TP_SIZE` 是每个 vLLM 副本使用的 GPU 数；`replicas` 是副本数，总 GPU 数为 `replicas × TP_SIZE`。`GPU_LIST` 按顺序每 `TP_SIZE` 张卡分成一组，例如 TP=2、两个副本、`GPU_LIST=0,1,2,3` 会分别使用 `0,1` 和 `2,3`。单配置运行时 `GPU_LIST` 的长度必须与总 GPU 数一致，且不能重复。
 
-示例：`MODEL_NAME=Qwen3.5-27B MODEL_SRC=/path/to/Qwen3.5-27B TP_SIZE=2 bash performance_benchmark/video/run_blog_benchmark.sh 1 auto both h265 1080p`。请按实际模型目录和显存情况配置；TP=2 不保证任意 27B 模型能在所有 GPU 上启动。
-
 矩阵模式中的 1/2/4/8 表示**总 GPU 数**，只运行能被 `TP_SIZE` 整除的档位；例如 TP=2 会运行 2/4/8 卡，分别对应 1/2/4 个副本。矩阵模式不接受固定 `GPU_LIST`，单配置模式可以指定。汇总结果记录模型名、TP 大小、总 GPU 数和副本数。
 
 例如 8 张 GPU、`TP_SIZE=2` 时，矩阵各档位的副本和 GPU 分配如下（档位依次运行，不是把三档同时启动）：
@@ -52,10 +50,6 @@ H.264 和 H.265 现在都以约 4 Mb/s 为目标码率，实际码率会随内�
 
 ## 完整 GPU 矩阵
 
-```bash
-bash performance_benchmark/video/run_blog_benchmark.sh --matrix
-```
-
 只预览 GPU 测试组合而不启动服务：
 
 ```bash
@@ -73,7 +67,27 @@ DRY_RUN=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 
 每个 GPU 配置共 6 种视频条件 × 2 个后端。TP=2 且主机有 8 张 GPU 时是 3 个 GPU 档位（2/4/8 卡，即 1/2/4 个副本），共 18 条视频配置结果。
 
+
+正式运行前可先预览计划：
+
+```bash
+cd performance_benchmark/video
+MODEL_NAME=Qwen3.8-27B TP_SIZE=2 DRY_RUN=1 bash run_blog_benchmark.sh --matrix
+```
+
+结束时脚本会输出 `End-to-end runtime`；结果在 `performance_benchmark/video/blog_repro/` 下。
+
 ### 单卡 Qwen3.5-9B 参数（RTX 4090 D）
+
+```bash
+MODEL_NAME=Qwen3.5-9B \
+MODEL_SRC=/DISK0/Qwen3.5-9B \
+TP_SIZE=1 QUANT=fp8 \
+GPU_MEM_UTIL=0.92 MAX_MODEL_LEN=16384 MAX_NUM_SEQS=120 \
+API_SERVER_COUNT=2 HW_DECODERS=2 MM_IPC_GB=2 \
+CONCURRENCY=32 NUM_PROMPTS=100 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
+bash run_blog_benchmark.sh --matrix
+```
 
 | 参数 | 值 |
 |---|---|
@@ -92,17 +106,18 @@ DRY_RUN=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 | `FRAMES` / `OUTPUT_LEN` | `16` / `100` | 抽取帧数 / 最大输出长度 |
 | `USE_MPS` | `1` |
 
-```bash
-MODEL_NAME=Qwen3.5-9B \
-MODEL_SRC=/DISK0/Qwen3.5-9B \
-TP_SIZE=1 QUANT=fp8 \
-GPU_MEM_UTIL=0.92 MAX_MODEL_LEN=16384 MAX_NUM_SEQS=120 \
-API_SERVER_COUNT=2 HW_DECODERS=2 MM_IPC_GB=2 \
-CONCURRENCY=32 NUM_PROMPTS=100 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
-bash run_blog_benchmark.sh --matrix
-```
-
 ### Qwen3.8-27B 参数（2×/4×/8×RTX 4090 D，TP=2）
+
+```bash
+MODEL_NAME=Qwen3.8-27B \
+MODEL_SRC=/DISK0/Qwen3.8-27B \
+MODEL_HOST_DIR=/DISK0/Qwen3.8-27B \
+TP_SIZE=2 QUANT=fp8 \
+GPU_MEM_UTIL=0.92 MAX_MODEL_LEN=16384 MAX_NUM_SEQS=120 \
+API_SERVER_COUNT=2 HW_DECODERS=1 MM_IPC_GB=1 \
+CONCURRENCY=32 NUM_PROMPTS=64 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
+bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+```
 
 本配置是当前在 24 GB RTX 4090 D 上实际使用的 27B 参数。权重放在 `/DISK0/Qwen3.8-27B`，每个 TP=2 副本使用两张 GPU；矩阵运行 2、4、8 卡，分别对应 1、2、4 个副本。
 
@@ -123,20 +138,23 @@ bash run_blog_benchmark.sh --matrix
 | `FRAMES` / `OUTPUT_LEN` | `16` / `100` | 抽取帧数 / 最大输出长度 |
 | `USE_MPS` | `1` | 启用 CUDA MPS |
 
-```bash
-MODEL_NAME=Qwen3.8-27B \
-MODEL_SRC=/DISK0/Qwen3.8-27B \
-MODEL_HOST_DIR=/DISK0/Qwen3.8-27B \
-TP_SIZE=2 QUANT=fp8 \
-GPU_MEM_UTIL=0.92 MAX_MODEL_LEN=16384 MAX_NUM_SEQS=120 \
-API_SERVER_COUNT=2 HW_DECODERS=1 MM_IPC_GB=1 \
-CONCURRENCY=32 NUM_PROMPTS=64 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
-bash performance_benchmark/video/run_blog_benchmark.sh --matrix
-```
+
 
 使用 `HW_DECODERS=2` 时，PyNvVideoCodec 会额外预留约 5.1 GiB；Qwen3.8-27B 的 TP=2 启动中会使 KV cache 可用空间不足。实际使用 `HW_DECODERS=1` 后可启动并继续矩阵。
 
 ### Qwen3.6-35B-A3B 参数（2×/4×/8×RTX 4090 D，TP=2）
+
+```bash
+VLLM_CONTAINER=vllm-video-disk0 \
+MODEL_NAME=Qwen3.6-35B-A3B \
+MODEL_SRC=/DISK0/Qwen3.6-35B-A3B \
+MODEL_HOST_DIR=/DISK0/Qwen3.6-35B-A3B \
+TP_SIZE=2 \
+API_SERVER_COUNT=1 HW_DECODERS=1 MM_IPC_GB=0.25 \
+GPU_MEM_UTIL=0.94 MAX_NUM_SEQS=16 MAX_MODEL_LEN=8192 USE_MPS=0 \
+CONCURRENCY=16 NUM_PROMPTS=32 \
+bash run_blog_benchmark.sh --matrix
+```
 
 权重在 `/DISK0`，使用 `setup_container.sh vllm-video-disk0 /DISK0` 创建的容器（`/DISK0` 挂载为 `/llm/models`）。单卡权重约 16.9 GiB，24 GB 显存下 PyNvVideoCodec 的预留是主要限制：预留 = `API_SERVER_COUNT × (128 MiB × HW_DECODERS + CUDA context) + MM_IPC_GB`，必须小于 KV cache 可用显存。
 
@@ -154,34 +172,6 @@ bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 | `MAX_MODEL_LEN` | `8192` | |
 | `USE_MPS` | `0` | |
 
-```bash
-VLLM_CONTAINER=vllm-video-disk0 \
-MODEL_NAME=Qwen3.6-35B-A3B \
-MODEL_SRC=/DISK0/Qwen3.6-35B-A3B \
-MODEL_HOST_DIR=/DISK0/Qwen3.6-35B-A3B \
-TP_SIZE=2 \
-API_SERVER_COUNT=1 HW_DECODERS=1 MM_IPC_GB=0.25 \
-GPU_MEM_UTIL=0.94 MAX_NUM_SEQS=16 MAX_MODEL_LEN=8192 USE_MPS=0 \
-CONCURRENCY=16 NUM_PROMPTS=32 \
-bash run_blog_benchmark.sh --matrix
-```
-
-矩阵模式自动运行 2、4、8 卡（1/2/4 个副本）。以下为 2 卡单配置示例：
-
-```bash
-VLLM_CONTAINER=vllm-video-disk0 \
-MODEL_NAME=Qwen3.6-35B-A3B \
-MODEL_SRC=/DISK0/Qwen3.6-35B-A3B \
-MODEL_HOST_DIR=/DISK0/Qwen3.6-35B-A3B \
-TP_SIZE=2 GPU_LIST=0,1 REPLICAS=1 \
-API_SERVER_COUNT=1 HW_DECODERS=1 MM_IPC_GB=0.25 \
-GPU_MEM_UTIL=0.94 MAX_NUM_SEQS=16 MAX_MODEL_LEN=8192 USE_MPS=0 \
-CONCURRENCY=16 NUM_PROMPTS=32 \
-bash run_blog_benchmark.sh 1 auto both h264 1080p
-```
-
-对比 OpenCV 与 PyNv 时两边使用同一组启动参数。
-
 5090（32 GB）上运行 Qwen3.6-35B-A3B 的命令（未实测；权重需先放到 `/home/sdf/weights/Qwen3.6-35B-A3B`）：
 
 ```bash
@@ -193,18 +183,6 @@ TP_SIZE=2 API_SERVER_COUNT=2 HW_DECODERS=2 MM_IPC_GB=2 \
 GPU_MEM_UTIL=0.92 MAX_NUM_SEQS=32 MAX_MODEL_LEN=8192 USE_MPS=0 \
 bash run_blog_benchmark.sh --matrix
 ```
-
-正式运行前可先预览计划：
-
-```bash
-cd performance_benchmark/video
-MODEL_NAME=Qwen3.8-27B TP_SIZE=2 DRY_RUN=1 bash run_blog_benchmark.sh --matrix
-```
-
-结束时脚本会输出 `End-to-end runtime`；结果在 `performance_benchmark/video/blog_repro/` 下。
-
-脚本自动检测 NVIDIA GPU 数量，并运行可用的 1、2、4、8 **总 GPU 数**档位，仅运行可被 `TP_SIZE` 整除的档位。例如 TP=2 时使用 2、4、8 张 GPU，分别运行 1、2、4 个副本。使用容器当前 CPU 集合（`host_all`，通常是主机的全部逻辑 CPU）。
-
 
 ### 选择视频时长
 
