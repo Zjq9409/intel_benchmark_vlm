@@ -41,10 +41,65 @@ bash performance_benchmark/video/setup_container.sh vllm-video-nv /DISK0
 | 4 | 2 | 副本 0：GPU `0,1`；副本 1：GPU `2,3` |
 | 8 | 4 | 副本 0：GPU `0,1`；副本 1：GPU `2,3`；副本 2：GPU `4,5`；副本 3：GPU `6,7` |
 
-## 完整 GPU/CPU 矩阵
+### 视频矩阵说明
+
+| 编码 | 目标码率 | 文件覆盖 |
+|---|---:|---|
+| H.264 | 约 4 Mb/s | 720p、1080p、1440p；每种 10s / 30s / 60s |
+| H.265 | 约 4 Mb/s | 720p、1080p、1440p；每种 10s / 30s / 60s |
+
+H.264 和 H.265 现在都以约 4 Mb/s 为目标码率，实际码率会随内容和编码器略有偏差。1440p 视频由 1080p 源放大生成，只适合测处理负载，不代表原生 2K 画质。素材是性能测试视频，不用于评估驾驶标签准确率。
+
+## 完整 GPU 矩阵
 
 ```bash
 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+```
+
+只预览 GPU 测试组合而不启动服务：
+
+```bash
+DRY_RUN=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+```
+
+每个启用的 GPU 配置会逐个运行以下负载：
+
+- 编码：H.264、H.265
+- 分辨率：720p、1080p、1440p（2K）
+- 时长：默认 30 秒；用 `DURATIONS` 可选 10 秒、60 秒（见下文）
+- 解码后端：OpenCV、PyNvVideoCodec
+- 默认每副本并发 32（不测并发 1）、每副本 100 个请求、抽取 16 帧、输出 100 token
+- 默认 FP8、`Qwen3.5-9B`；每组视频单独运行，不把编码、分辨率或时长混在一起
+
+每个 GPU 配置共 6 种视频条件 × 2 个后端。TP=2 且主机有 8 张 GPU 时是 3 个 GPU 档位（2/4/8 卡，即 1/2/4 个副本），共 18 条视频配置结果。
+
+### 单卡 Qwen3.5-9B 参数（RTX 4090 D）
+
+| 参数 | 值 |
+|---|---|
+| `MODEL_NAME` | `Qwen3.5-9B` |
+| `MODEL_SRC` | `/DISK0/Qwen3.5-9B` |
+| `TP_SIZE` | `1` |
+| `QUANT` | `fp8` |
+| `GPU_MEM_UTIL` | `0.92` |
+| `MAX_MODEL_LEN` | `16384` |
+| `MAX_NUM_SEQS` | `120` |
+| `API_SERVER_COUNT` | `2` |
+| `HW_DECODERS` | `2` |
+| `MM_IPC_GB` | `2` |
+| `CONCURRENCY` | `32` |
+| `NUM_PROMPTS` | `100` |
+| `FRAMES` / `OUTPUT_LEN` | `16` / `100` | 抽取帧数 / 最大输出长度 |
+| `USE_MPS` | `1` |
+
+```bash
+MODEL_NAME=Qwen3.5-9B \
+MODEL_SRC=/DISK0/Qwen3.5-9B \
+TP_SIZE=1 QUANT=fp8 \
+GPU_MEM_UTIL=0.92 MAX_MODEL_LEN=16384 MAX_NUM_SEQS=120 \
+API_SERVER_COUNT=2 HW_DECODERS=2 MM_IPC_GB=2 \
+CONCURRENCY=32 NUM_PROMPTS=100 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
+bash run_blog_benchmark.sh --matrix
 ```
 
 ### Qwen3.8-27B 参数（2×/4×/8×RTX 4090 D，TP=2）
@@ -80,35 +135,6 @@ bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 ```
 
 使用 `HW_DECODERS=2` 时，PyNvVideoCodec 会额外预留约 5.1 GiB；Qwen3.8-27B 的 TP=2 启动中会使 KV cache 可用空间不足。实际使用 `HW_DECODERS=1` 后可启动并继续矩阵。
-
-### 单卡 Qwen3.5-9B 参数（RTX 4090 D）
-
-| 参数 | 值 |
-|---|---|
-| `MODEL_NAME` | `Qwen3.5-9B` |
-| `MODEL_SRC` | `/DISK0/Qwen3.5-9B` |
-| `TP_SIZE` | `1` |
-| `QUANT` | `fp8` |
-| `GPU_MEM_UTIL` | `0.92` |
-| `MAX_MODEL_LEN` | `16384` |
-| `MAX_NUM_SEQS` | `120` |
-| `API_SERVER_COUNT` | `2` |
-| `HW_DECODERS` | `2` |
-| `MM_IPC_GB` | `2` |
-| `CONCURRENCY` | `32` |
-| `NUM_PROMPTS` | `100` |
-| `FRAMES` / `OUTPUT_LEN` | `16` / `100` | 抽取帧数 / 最大输出长度 |
-| `USE_MPS` | `1` |
-
-```bash
-MODEL_NAME=Qwen3.5-9B \
-MODEL_SRC=/DISK0/Qwen3.5-9B \
-TP_SIZE=1 QUANT=fp8 \
-GPU_MEM_UTIL=0.92 MAX_MODEL_LEN=16384 MAX_NUM_SEQS=120 \
-API_SERVER_COUNT=2 HW_DECODERS=2 MM_IPC_GB=2 \
-CONCURRENCY=32 NUM_PROMPTS=100 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
-bash run_blog_benchmark.sh --matrix
-```
 
 ### Qwen3.6-35B-A3B 参数（2×/4×/8×RTX 4090 D，TP=2）
 
@@ -179,22 +205,6 @@ MODEL_NAME=Qwen3.8-27B TP_SIZE=2 DRY_RUN=1 bash run_blog_benchmark.sh --matrix
 
 脚本自动检测 NVIDIA GPU 数量，并运行可用的 1、2、4、8 **总 GPU 数**档位，仅运行可被 `TP_SIZE` 整除的档位。例如 TP=2 时使用 2、4、8 张 GPU，分别运行 1、2、4 个副本。使用容器当前 CPU 集合（`host_all`，通常是主机的全部逻辑 CPU）。
 
-只预览 GPU/CPU 测试组合而不启动服务：
-
-```bash
-DRY_RUN=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
-```
-
-每个启用的 GPU/CPU 配置会逐个运行以下负载：
-
-- 编码：H.264、H.265
-- 分辨率：720p、1080p、1440p（2K）
-- 时长：默认 30 秒；用 `DURATIONS` 可选 10 秒、60 秒（见下文）
-- 解码后端：OpenCV、PyNvVideoCodec
-- 默认每副本并发 32（不测并发 1）、每副本 100 个请求、抽取 16 帧、输出 100 token
-- 默认 FP8、`Qwen3.5-9B`；每组视频单独运行，不把编码、分辨率或时长混在一起
-
-每个 GPU/CPU 配置共 6 种视频条件 × 2 个后端。TP=2 且主机有 8 张 GPU 时是 3 个 GPU 档位（2/4/8 卡，即 1/2/4 个副本），共 18 条视频配置结果。
 
 ### 选择视频时长
 
@@ -228,15 +238,6 @@ bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 ```
 
 每次运行会生成独立的结果目录，不会覆盖其他时长的结果；`summary.json` 中的 `duration_seconds` 标明时长，测试子目录名也带时长，例如 `h265_1080p_10s/`。对比不同时长时分别打开各自目录的 `summary.json`，不要把不同时长的结果合并平均。
-
-### 视频矩阵说明
-
-| 编码 | 目标码率 | 文件覆盖 |
-|---|---:|---|
-| H.264 | 约 4 Mb/s | 720p、1080p、1440p；每种 10s / 30s / 60s |
-| H.265 | 约 4 Mb/s | 720p、1080p、1440p；每种 10s / 30s / 60s |
-
-H.264 和 H.265 现在都以约 4 Mb/s 为目标码率，实际码率会随内容和编码器略有偏差。1440p 视频由 1080p 源放大生成，只适合测处理负载，不代表原生 2K 画质。素材是性能测试视频，不用于评估驾驶标签准确率。
 
 ### 矩阵结果和监控
 
