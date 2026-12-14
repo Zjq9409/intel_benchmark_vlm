@@ -249,6 +249,34 @@ performance_benchmark/video/blog_repro/<时间戳>_<模型>_tp<TP>_<GPU型号>/
 
 CPU 利用率通过主机 `/proc/stat` 采样，不是容器独占统计。CPU 利用率与 NVDEC 利用率属于不同硬件单元，不应直接比较数值大小。
 
+### 导出结果到 Excel
+
+`export_excel.py` 把一个或多个结果目录的 `summary.json` 汇总成一个 Excel 文件，方便整理数据和制作 PPT。需要 `openpyxl`（`pip install openpyxl`）。
+
+```bash
+cd performance_benchmark/video
+python3 export_excel.py 输出.xlsx 标签=结果目录 [标签=结果目录 ...]
+
+# 例 1：只导出一个结果目录
+python3 export_excel.py my_result.xlsx 4090D=blog_repro/20261207_091102_Qwen3.5-9B_tp1_4090D
+
+# 例 2：4090D 的 10 / 30 / 60 s 与 5090 的 30 s 汇总到一个表
+python3 export_excel.py benchmark_raw_data.xlsx \
+  4090D=blog_repro/20261207_091102_Qwen3.5-9B_tp1_4090D \
+  4090D=blog_repro/20261209_021544_Qwen3.5-9B_tp1_4090D \
+  4090D=blog_repro/20261209_031536_Qwen3.5-9B_tp1_4090D \
+  5090=blog_repro/20261208_094704_Qwen3.5-9B_tp1_5090
+```
+
+输出文件默认写在当前目录，要放到别处就写完整路径。运行成功会打印行数，例 2 为 `benchmark_raw_data.xlsx: 192 rows, 96 ratio rows`（原始数据 192 行，PyNv÷OpenCV 比值 96 行）；不带参数或参数缺少 `=` 时会显示用法。
+
+
+- `标签` 写在“机器”列，标签相同的目录归为同一台机器（例如同一机器上不同视频时长的多次运行），不同机器用不同底色区分。
+- 生成三个工作表：**原始数据**（每行 = 机器 × 视频时长 × GPU 数 × 编码 × 分辨率 × 解码后端）、**PyNv÷OpenCV比值**（同一条件下的吞吐、TTFT、CPU 忙核数比值）、**说明**（数据来源、启动参数取值和口径）。
+- 原始数据包含吞吐、TTFT、输入/输出 token、抽取帧数、输出长度上限、最大模型长度、`API_SERVER_COUNT`、`HW_DECODERS`、`MM_IPC_GB`、主机 CPU 和 NVDEC 利用率等列。`HW_DECODERS` 和 `MM_IPC_GB` 只对 PyNvVideoCodec 有意义，OpenCV 行标注“不适用”。
+- 启动参数和帧数、输出长度从各 GPU 档位子目录的 `startup.log` 与 `run_info.json` 读取；其他机器的结果需要把整个结果目录（不只是 `summary.json`）复制到本机，缺少这两个文件时对应列留空，脚本结尾会提示。
+- TP=1 时副本数等于 GPU 数，不单独输出“副本数”列；TP>1 时会自动加上该列。
+
 ## PyNvVideoCodec 启动 OOM：参数与调节
 
 PyNvVideoCodec 在每个副本启动时会先从 GPU 显存中预留解码资源，剩余显存才用于 KV cache；OpenCV 不预留，所以同一组参数可能 OpenCV 能启动、PyNv 却失败。显存紧张（24 GB 卡、27B/35B 模型、TP=2）时必须调小下列参数，对比 OpenCV 与 PyNv 时两边使用同一组参数。
