@@ -1,6 +1,26 @@
 #!/bin/bash
 set -Eeuo pipefail
 
+# Print suggested next parameters from a failed startup.log; never changes settings.
+suggest_oom_fix() {
+    local log="$1" next="" api="${API_SERVER_COUNT:-2}" mm="${MM_IPC_GB:-2}" dec="${HW_DECODERS:-2}"
+    [[ -f "$log" ]] || return 0
+    if grep -qE 'reserves .* available for the KV cache|larger than the available KV cache' "$log"; then
+        if (( api > 1 )); then next="API_SERVER_COUNT=1"
+        elif awk -v m="$mm" 'BEGIN{exit !(m>1)}'; then next="MM_IPC_GB=1"
+        elif awk -v m="$mm" 'BEGIN{exit !(m>0.25)}'; then next="MM_IPC_GB=0.25"
+        elif (( dec > 1 )); then next="HW_DECODERS=1"
+        else next="MAX_MODEL_LEN=$(( ${MAX_MODEL_LEN:-16384} / 2 )) (or lower MAX_NUM_SEQS)"
+        fi
+        echo "HINT: PyNv reservation exceeds KV cache memory. Next try: $next" >&2
+    elif grep -qiE 'out of memory|OutOfMemory' "$log"; then
+        echo "HINT: OOM, possibly during CUDA graph capture. Try lowering GPU_MEM_UTIL (e.g. 0.94)." >&2
+    else
+        return 0
+    fi
+    echo "HINT: keep PyNv and OpenCV on the same parameters; see README." >&2
+}
+
 if [[ "${1:-}" == -h || "${1:-}" == --help || "${1:-}" == help ]]; then
     cat <<'HELP'
 Video benchmark runner
@@ -354,6 +374,7 @@ if ! MODEL_NAME="$MODEL_NAME" MODEL_SRC="${MODEL_SRC:-/DISK0/weights/$MODEL_NAME
     CPUSET_CPUS="${EFFECTIVE_CPUSET:-all}" bash "$SCRIPT_DIR/repro_blog_pynvvideocodec.sh"; then
     echo "ERROR: benchmark batch failed (model=$MODEL_NAME TP=$TP_SIZE CPU=$CPU_PROFILE)." >&2
     echo "Detailed logs: $RUN_ROOT_HOST/startup.log and condition subdirectories under $RUN_ROOT_HOST" >&2
+    suggest_oom_fix "$RUN_ROOT_HOST/startup.log"
     exit 2
 fi
 

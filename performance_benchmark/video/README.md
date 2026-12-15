@@ -9,23 +9,24 @@
 
 ## 初始化容器
 
-若尚无可用容器，从仓库根目录运行：
-
-```bash
-bash performance_benchmark/video/setup_container.sh
-```
-
 可指定容器名和权重目录：
 
 ```bash
 bash performance_benchmark/video/setup_container.sh vllm-video-nv /DISK0
 ```
 
-模型与运行参数集中在 `benchmark_config.sh`。默认模型为 `Qwen3.5-9B`、`TP_SIZE=1`，默认源路径为 `/DISK0/$MODEL_NAME`，宿主机目录为 `$HOME/weights/$MODEL_NAME`，容器内模型路径为 `/llm/models/$MODEL_NAME`。请确保宿主机目录与容器挂载对应；若宿主机目录缺少 `config.json`，底层脚本会从 `MODEL_SRC` 复制。
+```bash
+bash performance_benchmark/video/setup_container.sh vllm-video-xpu /DISK0
+```
 
-## 配置模型和 TP
+
+## benchmark_config.sh 文件介绍
 
 模型、权重路径、`TP_SIZE`、量化及并发等默认值集中在 `benchmark_config.sh`。修改该文件即可切换模型；环境变量的优先级高于配置文件。也可通过 `BENCHMARK_CONFIG` 指向另一份可信的 shell 配置文件。
+
+模型与运行参数集中在 `benchmark_config.sh`。默认模型为 `Qwen3.5-9B`、`TP_SIZE=1`，默认源路径为 `/DISK0/$MODEL_NAME`，容器内模型路径为 `/llm/models/$MODEL_NAME`。
+
+## 配置模型和 TP
 
 `TP_SIZE` 是每个 vLLM 副本使用的 GPU 数；`replicas` 是副本数，总 GPU 数为 `replicas × TP_SIZE`。`GPU_LIST` 按顺序每 `TP_SIZE` 张卡分成一组，例如 TP=2、两个副本、`GPU_LIST=0,1,2,3` 会分别使用 `0,1` 和 `2,3`。单配置运行时 `GPU_LIST` 的长度必须与总 GPU 数一致，且不能重复。
 
@@ -50,10 +51,11 @@ H.264 和 H.265 现在都以约 4 Mb/s 为目标码率，实际码率会随内�
 
 ## 完整 GPU 矩阵
 
-只预览 GPU 测试组合而不启动服务：
+正式运行前可先预览计划：
 
 ```bash
-DRY_RUN=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+cd performance_benchmark/video
+MODEL_NAME=Qwen3.8-27B TP_SIZE=2 DRY_RUN=1 bash run_blog_benchmark.sh --matrix
 ```
 
 每个启用的 GPU 配置会逐个运行以下负载：
@@ -68,18 +70,15 @@ DRY_RUN=1 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 每个 GPU 配置共 6 种视频条件 × 2 个后端。TP=2 且主机有 8 张 GPU 时是 3 个 GPU 档位（2/4/8 卡，即 1/2/4 个副本），共 18 条视频配置结果。
 
 
-正式运行前可先预览计划：
 
-```bash
-cd performance_benchmark/video
-MODEL_NAME=Qwen3.8-27B TP_SIZE=2 DRY_RUN=1 bash run_blog_benchmark.sh --matrix
-```
 
 结束时脚本会输出 `End-to-end runtime`；结果在 `performance_benchmark/video/blog_repro/` 下。
 
 ### 单卡 Qwen3.5-9B 参数（RTX 4090 D）
 
 ```bash
+VLLM_CONTAINER=vllm-video-nv \
+DURATIONS="10 30 60" \
 MODEL_NAME=Qwen3.5-9B \
 MODEL_SRC=/DISK0/Qwen3.5-9B \
 TP_SIZE=1 QUANT=fp8 \
@@ -109,8 +108,9 @@ bash run_blog_benchmark.sh --matrix
 ### Qwen3.8-27B 参数（2×/4×/8×RTX 4090 D，TP=2）
 
 ```bash
+VLLM_CONTAINER=vllm-video-nv \
+DURATIONS="10 30 60" \
 MODEL_NAME=Qwen3.8-27B \
-MODEL_SRC=/DISK0/Qwen3.8-27B \
 MODEL_HOST_DIR=/DISK0/Qwen3.8-27B \
 TP_SIZE=2 QUANT=fp8 \
 GPU_MEM_UTIL=0.92 MAX_MODEL_LEN=16384 MAX_NUM_SEQS=120 \
@@ -145,13 +145,13 @@ bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 ### Qwen3.6-35B-A3B 参数（2×/4×/8×RTX 4090 D，TP=2）
 
 ```bash
-VLLM_CONTAINER=vllm-video-disk0 \
+VLLM_CONTAINER=vllm-video-nv \
+DURATIONS="10 30 60" \
 MODEL_NAME=Qwen3.6-35B-A3B \
-MODEL_SRC=/DISK0/Qwen3.6-35B-A3B \
 MODEL_HOST_DIR=/DISK0/Qwen3.6-35B-A3B \
 TP_SIZE=2 \
 API_SERVER_COUNT=1 HW_DECODERS=1 MM_IPC_GB=0.25 \
-GPU_MEM_UTIL=0.94 MAX_NUM_SEQS=16 MAX_MODEL_LEN=8192 USE_MPS=0 \
+GPU_MEM_UTIL=0.94 MAX_NUM_SEQS=16 MAX_MODEL_LEN=8192 USE_MPS=1 \
 CONCURRENCY=16 NUM_PROMPTS=32 \
 bash run_blog_benchmark.sh --matrix
 ```
@@ -172,50 +172,41 @@ bash run_blog_benchmark.sh --matrix
 | `MAX_MODEL_LEN` | `8192` | |
 | `USE_MPS` | `0` | |
 
+
+## RTX 5090（32 GB）参数建议
+
+以下是在 5090 上的起点参数，**均未实测**，Qwen3.5-9B 沿用 4090 D 已验证值。5090 比 4090 D 多约 8 GB，PyNv 预留更容易放下，所以先尽量不降配，启动失败再按下表降级。要和 4090 D 结果对比时，两边参数最好一致，不一致要在结果里注明。
+
+| 模型 | `TP_SIZE` | `API_SERVER_COUNT` | `HW_DECODERS` | `MM_IPC_GB` | `GPU_MEM_UTIL` | `MAX_MODEL_LEN` | `MAX_NUM_SEQS` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Qwen3.5-9B | 1 | 2 | 2 | 2 | 0.92 | 16384 | 120 |
+| Qwen3.8-27B | 2 | 2 | 2 | 2 | 0.92 | 16384 | 120 |
+| Qwen3.6-35B-A3B | 2 | 2 | 2 | 2 | 0.92 | 8192 | 32 |
+
+27B 在 4090 D 上因 `HW_DECODERS=2` 超限而降到 `1`，5090 可先试回 `2`。35B 的完整命令见上文 5090 示例。
+
+启动失败时按下面顺序降级（每次只改一项，PyNv 与 OpenCV 保持同一组参数）：
+
+1. `API_SERVER_COUNT` 降到 `1`。
+2. `MM_IPC_GB` 降到 `1`，再降到 `0.25`。
+3. `HW_DECODERS` 降到 `1`。
+4. 降低 `MAX_MODEL_LEN` 或 `MAX_NUM_SEQS`。
+5. `GPU_MEM_UTIL` 不要调到 `0.97`（35B 在 4090 D 上会在 CUDA graph 捕获时 OOM），最多试 `0.94`。
+
+脚本在单配置启动失败时会读取 `startup.log` 并打印建议的下一项参数，不会自动修改参数。验证可启动后，把组合补进上文"已验证可启动的组合"表。
+
+
 5090（32 GB）上运行 Qwen3.6-35B-A3B 的命令（未实测；权重需先放到 `/home/sdf/weights/Qwen3.6-35B-A3B`）：
 
 ```bash
 VLLM_CONTAINER=vllm-video-5090 \
+DURATIONS="10 30 60" \
 MODEL_NAME=Qwen3.6-35B-A3B \
 MODEL_SRC=/home/sdf/weights/Qwen3.6-35B-A3B \
-MODEL_HOST_DIR=/home/sdf/weights/Qwen3.6-35B-A3B \
 TP_SIZE=2 API_SERVER_COUNT=2 HW_DECODERS=2 MM_IPC_GB=2 \
-GPU_MEM_UTIL=0.92 MAX_NUM_SEQS=32 MAX_MODEL_LEN=8192 USE_MPS=0 \
+GPU_MEM_UTIL=0.92 MAX_NUM_SEQS=32 MAX_MODEL_LEN=8192 USE_MPS=1 \
 bash run_blog_benchmark.sh --matrix
 ```
-
-### 选择视频时长
-
-`DURATIONS` 控制测试使用的视频时长，可选 `10`、`30`、`60`，默认只跑 `30`；多个值用空格或逗号分隔。视频文件为 `videos_captioning/bears_<分辨率>_<编码>_<时长>s_4M.mp4`，三种时长都已准备好。同时指定多个时长时，每个后端的 vLLM 只启动一次，比分开跑省时间。
-
-```bash
-# 仅 10 秒视频，完整矩阵
-DURATIONS=10 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
-
-# 仅 60 秒视频，完整矩阵
-DURATIONS=60 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
-
-# 10 / 30 / 60 秒一起跑
-DURATIONS="10 30 60" bash performance_benchmark/video/run_blog_benchmark.sh --matrix
-
-# 单配置：1 GPU，两个后端，H.265，1080p，60 秒
-DURATIONS=60 bash performance_benchmark/video/run_blog_benchmark.sh 1 auto both h265 1080p
-```
-
-与 30 秒结果对比时，其他参数必须保持一致。例如单卡 Qwen3.5-9B（参数见上文）跑 10 秒矩阵：
-
-```bash
-DURATIONS=10 \
-MODEL_NAME=Qwen3.5-9B \
-MODEL_SRC=/DISK0/Qwen3.5-9B \
-TP_SIZE=1 QUANT=fp8 \
-GPU_MEM_UTIL=0.92 MAX_MODEL_LEN=16384 MAX_NUM_SEQS=120 \
-API_SERVER_COUNT=2 HW_DECODERS=2 MM_IPC_GB=2 \
-CONCURRENCY=32 NUM_PROMPTS=100 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
-bash performance_benchmark/video/run_blog_benchmark.sh --matrix
-```
-
-每次运行会生成独立的结果目录，不会覆盖其他时长的结果；`summary.json` 中的 `duration_seconds` 标明时长，测试子目录名也带时长，例如 `h265_1080p_10s/`。对比不同时长时分别打开各自目录的 `summary.json`，不要把不同时长的结果合并平均。
 
 ### 矩阵结果和监控
 
@@ -309,6 +300,34 @@ PyNvVideoCodec 在每个副本启动时会先从 GPU 显存中预留解码资源
 | Qwen3.5-9B | 1 | 2 | 2 | 2 | 0.92 |
 | Qwen3.8-27B | 2 | 2 | 1 | 1 | 0.92 |
 | Qwen3.6-35B-A3B | 2 | 1 | 1 | 0.25 | 0.94 |
+
+### 选择视频时长
+
+`DURATIONS` 控制测试使用的视频时长，可选 `10`、`30`、`60`，默认只跑 `30`；多个值用空格或逗号分隔。视频文件为 `videos_captioning/bears_<分辨率>_<编码>_<时长>s_4M.mp4`，三种时长都已准备好。同时指定多个时长时，每个后端的 vLLM 只启动一次，比分开跑省时间。
+
+```bash
+# 仅 10 秒视频，完整矩阵
+DURATIONS=10 bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+
+# 10 / 30 / 60 秒一起跑
+DURATIONS="10 30 60" bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+```
+
+与 30 秒结果对比时，其他参数必须保持一致。例如单卡 Qwen3.5-9B（参数见上文）跑 10 秒矩阵：
+
+```bash
+DURATIONS=10 \
+MODEL_NAME=Qwen3.5-9B \
+MODEL_SRC=/DISK0/Qwen3.5-9B \
+TP_SIZE=1 QUANT=fp8 \
+GPU_MEM_UTIL=0.92 MAX_MODEL_LEN=16384 MAX_NUM_SEQS=120 \
+API_SERVER_COUNT=2 HW_DECODERS=2 MM_IPC_GB=2 \
+CONCURRENCY=32 NUM_PROMPTS=100 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
+bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+```
+
+每次运行会生成独立的结果目录，不会覆盖其他时长的结果；`summary.json` 中的 `duration_seconds` 标明时长，测试子目录名也带时长，例如 `h265_1080p_10s/`。对比不同时长时分别打开各自目录的 `summary.json`，不要把不同时长的结果合并平均。
+
 
 ## 单配置测试
 
