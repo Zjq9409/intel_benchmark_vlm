@@ -65,7 +65,7 @@ MODEL_NAME=Qwen3.8-27B TP_SIZE=2 DRY_RUN=1 bash run_blog_benchmark.sh --matrix
 - 时长：默认 30 秒；用 `DURATIONS` 可选 10 秒、60 秒（见下文）
 - 解码后端：OpenCV、PyNvVideoCodec
 - 默认每副本并发 32（不测并发 1）、每副本 100 个请求、抽取 16 帧、输出 100 token
-- 默认 FP8、`Qwen3.5-9B`；每组视频单独运行，不把编码、分辨率或时长混在一起
+- 默认 FP8；每组视频单独运行，不把编码、分辨率或时长混在一起
 
 每个 GPU 配置共 6 种视频条件 × 2 个后端。TP=2 且主机有 8 张 GPU 时是 3 个 GPU 档位（2/4/8 卡，即 1/2/4 个副本），共 18 条视频配置结果。
 
