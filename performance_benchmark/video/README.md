@@ -70,13 +70,12 @@ MODEL_NAME=Qwen3.8-27B TP_SIZE=2 DRY_RUN=1 bash run_blog_benchmark.sh --matrix
 每个 GPU 配置共 6 种视频条件 × 2 个后端。TP=2 且主机有 8 张 GPU 时是 3 个 GPU 档位（2/4/8 卡，即 1/2/4 个副本），共 18 条视频配置结果。
 
 
-
-
 结束时脚本会输出 `End-to-end runtime`；结果在 `performance_benchmark/video/blog_repro/` 下。
 
 ### 单卡 Qwen3.5-9B 参数（RTX 4090 D）
 
 ```bash
+cd performance_benchmark/video
 VLLM_CONTAINER=vllm-video-nv \
 DURATIONS="10 30 60" \
 MODEL_NAME=Qwen3.5-9B \
@@ -108,6 +107,7 @@ bash run_blog_benchmark.sh --matrix
 ### Qwen3.8-27B 参数（2×/4×/8×RTX 4090 D，TP=2）
 
 ```bash
+cd performance_benchmark/video
 VLLM_CONTAINER=vllm-video-nv \
 DURATIONS="10 30 60" \
 MODEL_NAME=Qwen3.8-27B \
@@ -115,8 +115,8 @@ MODEL_HOST_DIR=/DISK0/Qwen3.8-27B \
 TP_SIZE=2 QUANT=fp8 \
 GPU_MEM_UTIL=0.92 MAX_MODEL_LEN=16384 MAX_NUM_SEQS=120 \
 API_SERVER_COUNT=2 HW_DECODERS=1 MM_IPC_GB=1 \
-CONCURRENCY=32 NUM_PROMPTS=64 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
-bash performance_benchmark/video/run_blog_benchmark.sh --matrix
+CONCURRENCY=32 NUM_PROMPTS=100 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
+bash run_blog_benchmark.sh --matrix
 ```
 
 本配置是当前在 24 GB RTX 4090 D 上实际使用的 27B 参数。权重放在 `/DISK0/Qwen3.8-27B`，每个 TP=2 副本使用两张 GPU；矩阵运行 2、4、8 卡，分别对应 1、2、4 个副本。
@@ -134,7 +134,7 @@ bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 | `HW_DECODERS` | `1` | 仅 PyNvVideoCodec 使用；多个解码器会占用 KV cache 显存 |
 | `MM_IPC_GB` | `1` | 仅 PyNvVideoCodec 使用 |
 | `CONCURRENCY` | `32` | 不再测试并发 1 |
-| `NUM_PROMPTS` | `64` | 每副本每档 64 个请求 |
+| `NUM_PROMPTS` | `100` | 每副本每档 100 个请求 |
 | `FRAMES` / `OUTPUT_LEN` | `16` / `100` | 抽取帧数 / 最大输出长度 |
 | `USE_MPS` | `1` | 启用 CUDA MPS |
 
@@ -145,18 +145,17 @@ bash performance_benchmark/video/run_blog_benchmark.sh --matrix
 ### Qwen3.6-35B-A3B 参数（2×/4×/8×RTX 4090 D，TP=2）
 
 ```bash
+cd performance_benchmark/video
 VLLM_CONTAINER=vllm-video-nv \
 DURATIONS="10 30 60" \
 MODEL_NAME=Qwen3.6-35B-A3B \
 MODEL_HOST_DIR=/DISK0/Qwen3.6-35B-A3B \
-TP_SIZE=2 \
+TP_SIZE=2 QUANT=fp8 \
+GPU_MEM_UTIL=0.94  MAX_MODEL_LEN=8192 MAX_NUM_SEQS=32 \
 API_SERVER_COUNT=1 HW_DECODERS=1 MM_IPC_GB=0.25 \
-GPU_MEM_UTIL=0.94 MAX_NUM_SEQS=16 MAX_MODEL_LEN=8192 USE_MPS=1 \
-CONCURRENCY=16 NUM_PROMPTS=32 \
+CONCURRENCY=32 NUM_PROMPTS=100 FRAMES=16 OUTPUT_LEN=100 USE_MPS=1 \
 bash run_blog_benchmark.sh --matrix
 ```
-
-权重在 `/DISK0`，使用 `setup_container.sh vllm-video-disk0 /DISK0` 创建的容器（`/DISK0` 挂载为 `/llm/models`）。单卡权重约 16.9 GiB，24 GB 显存下 PyNvVideoCodec 的预留是主要限制：预留 = `API_SERVER_COUNT × (128 MiB × HW_DECODERS + CUDA context) + MM_IPC_GB`，必须小于 KV cache 可用显存。
 
 | 参数 | 值 | 说明 |
 |---|---|---|
@@ -170,7 +169,7 @@ bash run_blog_benchmark.sh --matrix
 | `GPU_MEM_UTIL` | `0.94` | 0.97 时 CUDA graph 捕获 OOM |
 | `MAX_NUM_SEQS` | `16` | 受 Mamba cache 块数限制，0.97 时上限为 24 |
 | `MAX_MODEL_LEN` | `8192` | |
-| `USE_MPS` | `0` | |
+| `USE_MPS` | `1` | |
 
 
 ## RTX 5090（32 GB）参数建议
