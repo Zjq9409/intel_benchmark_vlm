@@ -40,6 +40,8 @@ MAX_BATCHED_TOKENS="${MAX_BATCHED_TOKENS:-16384}"
 GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.95}"
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-16384}"      # 博客为 32768; 24GB 卡扣掉 NVDEC 预留后 KV 放不下
 USE_MPS="${USE_MPS:-1}"
+# 无 NVIDIA 工具（如 Intel XPU）时：不用 MPS，用 ZE_AFFINITY_MASK 选卡，跳过 nvidia-smi 采样。
+if nvidia-smi -L >/dev/null 2>&1; then IS_NV=1; else IS_NV=0; USE_MPS=0; fi
 FRAMES="${FRAMES:-16}"
 OUTPUT_LEN="${OUTPUT_LEN:-150}"
 CONCURRENCY="${CONCURRENCY:-32}"            # 每个副本的并发
@@ -181,6 +183,7 @@ stop_servers() {
 
     # 等 GPU 显存释放再启动下一个后端。
     for _ in $(seq 1 60); do
+        [ "$IS_NV" = 1 ] || return 0
         used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -i "$GPU_LIST" | awk '{s+=$1} END{print s+0}')
         [ "$used" -lt $((200 * GPU_COUNT)) ] && return 0
         sleep 1
@@ -227,7 +230,11 @@ start_servers() {
         {
             echo '#!/bin/bash'
             [ "$USE_MPS" = 1 ] && echo "$MPS_ENV"
-            echo "export LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu:\${LD_LIBRARY_PATH:-} CUDA_VISIBLE_DEVICES=$gpu_group"
+            if [ "$IS_NV" = 1 ]; then
+                echo "export LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu:\${LD_LIBRARY_PATH:-} CUDA_VISIBLE_DEVICES=$gpu_group"
+            else
+                echo "export ZE_AFFINITY_MASK=$gpu_group"
+            fi
             echo "echo \$\$ > /tmp/blog_repro_$port.pid"
             echo "exec vllm serve /llm/models/$MODEL_NAME --served-model-name $MODEL_NAME --host 0.0.0.0 --port $port --tensor-parallel-size $TP_SIZE \\"
             echo "  --dtype bfloat16 --max-model-len $MAX_MODEL_LEN --max-num-seqs $MAX_NUM_SEQS --gpu-memory-utilization $GPU_MEM_UTIL $quant_arg \\"
@@ -267,8 +274,12 @@ start_nvdec_monitor() {
     local backend="$1"
     local csv="$OUT_HOST/${backend}_nvdec.csv"
     printf 'timestamp,gpu,decoder_utilization_pct\n' > "$csv"
-    nvidia-smi --query-gpu=timestamp,index,utilization.decoder \
-        --format=csv,noheader,nounits -i "$GPU_LIST" -l 1 >> "$csv" &
+    if [ "$IS_NV" = 1 ]; then
+        nvidia-smi --query-gpu=timestamp,index,utilization.decoder \
+            --format=csv,noheader,nounits -i "$GPU_LIST" -l 1 >> "$csv" &
+    else
+        sleep infinity &  # 占位，保证 stop 流程同样回收 CPU 监控
+    fi
     NVDEC_MONITOR_PID=$!
 
     local cpu_csv="$OUT_HOST/${backend}_cpu.csv"

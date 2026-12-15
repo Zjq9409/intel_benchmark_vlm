@@ -116,8 +116,14 @@ if [[ -n "${GPU_LIST:-}" ]]; then
     exit 1
 fi
 CONTAINER="${VLLM_CONTAINER:-vllm-video-nv}"
-GPU_TOTAL="$(nvidia-smi --query-gpu=index --format=csv,noheader | wc -l)"
-GPU_MODEL_TAG="$(nvidia-smi --query-gpu=name --format=csv,noheader | sort -u | sed -E 's/^NVIDIA GeForce RTX //; s/^NVIDIA //; s/[[:space:]]+//g; s/[^[:alnum:]_-]//g' | paste -sd- -)"
+if nvidia-smi -L >/dev/null 2>&1; then
+    GPU_TOTAL="$(nvidia-smi --query-gpu=index --format=csv,noheader | wc -l)"
+    GPU_MODEL_TAG="$(nvidia-smi --query-gpu=name --format=csv,noheader | sort -u | sed -E 's/^NVIDIA GeForce RTX //; s/^NVIDIA //; s/[[:space:]]+//g; s/[^[:alnum:]_-]//g' | paste -sd- -)"
+else
+    # Intel XPU：GPU_TOTAL / GPU_MODEL_TAG 可用环境变量覆盖，否则取 xpu-smi。
+    GPU_TOTAL="${GPU_TOTAL:-$(xpu-smi discovery 2>/dev/null | grep -c 'Device ID')}"
+    GPU_MODEL_TAG="${GPU_MODEL_TAG:-XPU}"
+fi
 GPU_MODEL_TAG="${GPU_MODEL_TAG:-GPU}"
 GPU_COUNTS=(1 2 4 8)
 GOLD6530_SOCKETS="${GOLD6530_SOCKETS:-2}"
@@ -305,7 +311,11 @@ done
 
 RUN_TS="$(date +%Y%m%d_%H%M%S)"
 MODEL_TAG="${MODEL_NAME//\//_}"
-GPU_MODEL_TAG="$(nvidia-smi --query-gpu=name --format=csv,noheader -i "${GPU_ARRAY[0]}" | head -n 1 | sed -E 's/^NVIDIA GeForce RTX //; s/^NVIDIA //; s/[[:space:]]+//g; s/[^[:alnum:]_-]//g')"
+if nvidia-smi -L >/dev/null 2>&1; then
+    GPU_MODEL_TAG="$(nvidia-smi --query-gpu=name --format=csv,noheader -i "${GPU_ARRAY[0]}" | head -n 1 | sed -E 's/^NVIDIA GeForce RTX //; s/^NVIDIA //; s/[[:space:]]+//g; s/[^[:alnum:]_-]//g')"
+else
+    GPU_MODEL_TAG="${GPU_MODEL_TAG:-XPU}"
+fi
 GPU_MODEL_TAG="${GPU_MODEL_TAG:-GPU}"
 if [ -n "$MATRIX_ROOT" ]; then
     MATRIX_ROOT="$(realpath -m "$MATRIX_ROOT")"

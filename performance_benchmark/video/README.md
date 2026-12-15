@@ -208,6 +208,25 @@ GPU_MEM_UTIL=0.92 MAX_NUM_SEQS=32 MAX_MODEL_LEN=8192 USE_MPS=1 \
 bash run_blog_benchmark.sh --matrix
 ```
 
+## Intel B70（32 GB，仅 OpenCV）
+
+B70 没有 PyNvVideoCodec，只能跑 OpenCV。显存同为 32 GB，参数与上文 5090 的 OpenCV 运行一致，容器用 `vllm-video-xpu`（创建方式见"初始化容器"）。**未实测**。
+
+```bash
+VLLM_CONTAINER=vllm-video-xpu \
+BACKEND=opencv \
+DURATIONS="10 30 60" \
+MODEL_NAME=Qwen3.6-35B-A3B \
+MODEL_SRC=/home/sdf/weights/Qwen3.6-35B-A3B \
+TP_SIZE=2 \
+GPU_MEM_UTIL=0.92 MAX_NUM_SEQS=32 MAX_MODEL_LEN=8192 \
+bash run_blog_benchmark.sh --matrix
+```
+
+- `API_SERVER_COUNT`、`HW_DECODERS`、`MM_IPC_GB` 只影响 PyNv，OpenCV 下无需设置，上文 OOM 章节不适用。
+- 结果只有 OpenCV 一行，没有 PyNv 对照，关注 `host_cpu_util_pct`；可与其他机器的 OpenCV 结果横向比较，Excel 里的"PyNv÷OpenCV比值"表对 B70 为空。
+- 没有 `nvidia-smi` 时脚本按 XPU 处理：不启用 MPS，用 `ZE_AFFINITY_MASK` 选卡，跳过显存和 NVDEC 采样。GPU 数量取自 `xpu-smi discovery`，可用 `GPU_TOTAL=8` 覆盖；结果目录里的型号标签默认 `XPU`，可用 `GPU_MODEL_TAG=B70` 指定。
+
 ### 矩阵结果和监控
 
 默认结果目录：
