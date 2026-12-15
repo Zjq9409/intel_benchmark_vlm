@@ -126,6 +126,8 @@ else
 fi
 GPU_MODEL_TAG="${GPU_MODEL_TAG:-GPU}"
 GPU_COUNTS=(1 2 4 8)
+# 矩阵后端：BACKEND 优先；无 NVIDIA（XPU）时默认只跑 opencv。
+if nvidia-smi -L >/dev/null 2>&1; then MATRIX_BACKEND="${BACKEND:-both}"; else MATRIX_BACKEND="${BACKEND:-opencv}"; fi
 GOLD6530_SOCKETS="${GOLD6530_SOCKETS:-2}"
 RUN_GOLD6530="${RUN_GOLD6530:-0}"
 MODEL_TAG="${MODEL_NAME//\//_}"
@@ -224,7 +226,7 @@ for profile in "${PROFILES[@]}"; do
             continue
         fi
             if ! CPU_PROFILE="$profile" CPUSET="$profile_cpuset" MATRIX_ROOT="$MATRIX_ROOT" \
-            bash "$SCRIPT_DIR/run_blog_benchmark.sh" "$replicas" auto both both all; then
+            bash "$SCRIPT_DIR/run_blog_benchmark.sh" "$replicas" auto "$MATRIX_BACKEND" both all; then
                 echo "ERROR: matrix configuration failed (model=$MODEL_NAME TP=$TP_SIZE GPUs=$gpu_count CPU=$profile)." >&2
                 echo "Logs and partial results: $MATRIX_ROOT/${profile}_${MODEL_TAG}_${gpu_count}gpu_tp${TP_SIZE}" >&2
                 exit 2
